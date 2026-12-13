@@ -67,7 +67,7 @@ class AndroidExportTests(unittest.TestCase):
                     "sources": [{"file": "book.pdf", "page": 1}]}]
         from linjebok_types import fingerprints
         (self.root / "linjebok_types.json").write_text(json.dumps({
-            "version": 9, "pdf_sha256": fingerprints([self.pdf_dir / "book.pdf"]),
+            "version": 13, "pdf_sha256": fingerprints([self.pdf_dir / "book.pdf"]),
             "records": records,
         }), encoding="utf-8")
         self.destination = self.root / "android" / "app" / "src" / "main" / "assets" / "network.json"
@@ -81,6 +81,7 @@ class AndroidExportTests(unittest.TestCase):
         data = json.loads(self.destination.read_text(encoding="utf-8"))
         self.assertEqual(data["edges"]["a"]["b"], 1234)
         self.assertEqual(data["types"]["a"], ["dpd"])
+        self.assertEqual(data["abbreviations"], {"a": ["A"], "b": ["B"]})
         self.assertEqual(data["parents"]["a"], ["Central"])
         self.assertEqual(data["fetched_at"], "2026-01-01")
 

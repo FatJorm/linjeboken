@@ -83,8 +83,8 @@ class StationValidationTests(unittest.TestCase):
         self.app._process_events()
         text = self.app.results.get("1.0", tk.END)
         self.assertIn("3.000 km", text)
-        self.assertIn("Lerum (hp)", text)
-        self.assertIn("Lund C (typ ej fastställd i linjeboken)", text)
+        self.assertIn("Lerum (Lr) (hp)", text)
+        self.assertIn("Lund C (Lu) (typ ej fastställd i linjeboken)", text)
         self.assertIn("RINF", text)
         self.assertIn("ofullständigt", text)
         self.assertIn("Rutt 1", text)
@@ -114,9 +114,9 @@ class StationValidationTests(unittest.TestCase):
         routes = self.network.find_routes("goteborgcentral", "lundcentral", 1)
         self.app.events.put(("routes", (self.network, "Göteborg", "Lund", routes, 1)))
         self.app._process_events()
-        for text, bold in (("Göteborgs central (dp)", True),
-                           ("Lerum (dpd)", False),
-                           ("Lund C (hp)", False)):
+        for text, bold in (("Göteborgs central (G) (dp)", True),
+                           ("Lerum (Lr) (dpd)", False),
+                           ("Lund C (Lu) (hp)", False)):
             position = self.app.results.search(text, "1.0", tk.END)
             self.assertTrue(position)
             self.assertEqual("driftplats" in self.app.results.tag_names(position), bold)
@@ -146,7 +146,7 @@ class StationValidationTests(unittest.TestCase):
         self.app._process_events()
         text = self.app.results.get("1.0", tk.END)
         self.assertIn("Rutt 1  ·  3.000 km", text)
-        self.assertIn("Lerum (dpd)", text)
+        self.assertIn("Lerum (Lr) (dpd)", text)
         self.assertNotIn("Rutt 2", text)
         self.assertIn("Totalt 1 kandidatvägar", text)
 
@@ -161,8 +161,8 @@ class StationValidationTests(unittest.TestCase):
         self.app.events.put(("routes", (self.network, "Göteborg", "Lund", routes, 1)))
         self.app._process_events()
         text = self.app.results.get("1.0", tk.END)
-        self.assertIn("◆  Göteborgs driftplats\n├─  Göteborgs central (dpd)\n└─  Lerum (dpd)", text)
-        self.assertIn("●   Lund C (dpd)", text)
+        self.assertIn("◆  Göteborgs driftplats\n├─  Göteborgs central (G) (dpd)\n└─  Lerum (Lr) (dpd)", text)
+        self.assertIn("●   Lund C (Lu) (dpd)", text)
         self.assertNotIn("Lunds driftplats", text)
         self.assertNotIn("del av en driftplats", text)
 

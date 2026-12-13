@@ -40,6 +40,7 @@ final class NetworkLoader {
             network.names.put(id, names.getString(id));
         }
         readSets(data.getJSONObject("aliases"), network.aliases);
+        readSets(data.getJSONObject("abbreviations"), network.abbreviations);
         readSets(data.getJSONObject("types"), network.types);
         readSets(data.getJSONObject("parents"), network.parents);
         JSONObject edges = data.getJSONObject("edges");
@@ -62,9 +63,16 @@ final class NetworkLoader {
         for (Set<String> ids : network.aliases.values()) {
             if (!network.names.keySet().containsAll(ids)) throw new JSONException("Okänt alias.");
         }
-        if (!network.names.keySet().containsAll(network.types.keySet())
+        if (!network.names.keySet().containsAll(network.abbreviations.keySet())
+                || !network.names.keySet().containsAll(network.types.keySet())
                 || !network.names.keySet().containsAll(network.parents.keySet())) {
             throw new JSONException("Okänd trafikplats i linjeboksuppgifter.");
+        }
+        for (Set<String> codes : network.abbreviations.values()) {
+            if (codes.isEmpty()) throw new JSONException("Tom trafikplatsförkortning.");
+            for (String code : codes) {
+                if (code.trim().isEmpty()) throw new JSONException("Tom trafikplatsförkortning.");
+            }
         }
         return network;
     }

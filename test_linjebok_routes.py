@@ -172,8 +172,8 @@ class NetworkTests(unittest.TestCase):
                 redirect_stdout(out), redirect_stderr(err):
             self.assertEqual(main(), 0)
         self.assertIn("1.234 km", out.getvalue())
-        self.assertIn("a (hp)", out.getvalue())
-        self.assertIn("b (typ ej fastställd i linjeboken)", out.getvalue())
+        self.assertIn("a (a) (hp)", out.getvalue())
+        self.assertIn("b (b) (typ ej fastställd i linjeboken)", out.getvalue())
         self.assertIn("inte ett körbesked", err.getvalue())
 
     def test_cli_does_not_count_duplicate_routes(self):
@@ -204,6 +204,29 @@ class RinfTests(unittest.TestCase):
                 self.assertEqual(("b", "a") in n.distances, reverse)
                 self.assertTrue(all(length == 1250 for length in n.distances.values()))
         self.assertEqual(len(DIRECTIONS), 3)
+
+    def test_abbreviations_preserve_case_and_survive_cache_roundtrip(self):
+        source = row()
+        source["ac"] = {"value": "SEHåp"}
+        n = self.parse([source])
+        self.assertEqual(n.display_place("a"), "a (Håp) (typ ej fastställd i linjeboken)")
+        self.assertEqual(n.display_place("b"), "b (typ ej fastställd i linjeboken)")
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "routes.json"
+            _write_cache(path, n)
+            data = json.loads(path.read_text(encoding="utf-8"))
+            self.assertEqual(_network_from_cache(data).abbreviations["a"], {"Håp"})
+            del data["abbreviations"]
+            self.assertEqual(_network_from_cache(data).display_place("a"),
+                             "a (typ ej fastställd i linjeboken)")
+            data["abbreviations"] = {"missing": ["X"]}
+            with self.assertRaises(ValueError):
+                _network_from_cache(data)
+            data["abbreviations"] = {"a": [""]}
+            with self.assertRaises(ValueError):
+                _network_from_cache(data)
+        n.add_place(TrafficPlace("a", "Hp"), "a")
+        self.assertEqual(n.display_place("a"), "a (Hp / Håp) (typ ej fastställd i linjeboken)")
 
     def test_missing_direction_is_skipped(self):
         n = self.parse([row(direction=None), row(section="s2")], 2)
@@ -245,6 +268,7 @@ class LinjebokTypesTests(unittest.TestCase):
             "343+630 Falköpings central (F) *, dpd",
             "818+515 X - Växel, Nyåker (Nyå), * lp",
             "24+205 Ramnäs (Rmn) hst",
+            "= 67+257 Nelhammar (Nl) **, dp",
             "606+214 Hjärup (Hjp)*",
             "12+345 Msi (A 3), hp",
             "not a row (N), hp",
@@ -252,6 +276,7 @@ class LinjebokTypesTests(unittest.TestCase):
         self.assertEqual(parse_places(text), [
             ("Riksgränsen", "Rgn", "hp"), ("Falköpings central", "F", "dpd"),
             ("Nyåker", "Nyå", "lp"), ("Ramnäs", "Rmn", "hst"),
+            ("Nelhammar", "Nl", "dp"),
         ])
 
     def test_matching_requires_unambiguous_name_and_abbreviation(self):
@@ -267,16 +292,20 @@ class LinjebokTypesTests(unittest.TestCase):
         ]
         apply_types(n, records)
         self.assertIn("hp / lp, flera uppgifter", n.display_place("one"))
-        self.assertEqual(n.display_place("three"), "Stångby (hst)")
+        self.assertEqual(n.display_place("three"), "Stångby (Other) (hst)")
         self.assertIn("typ ej fastställd", n.display_place("two"))
 
     def test_cache_validation(self):
-        data = {"version": 9, "pdf_sha256": {"b.pdf": "hash"}, "records": [
+        data = {"version": 13, "pdf_sha256": {"b.pdf": "hash"}, "records": [
             {"name": "A", "abbreviation": "A", "type": "hp", "evidence": "explicit",
              "sources": [{"file": "b.pdf", "page": 1}]}]}
         self.assertEqual(len(read_records(data, {"b.pdf": "hash"})), 1)
         with self.assertRaises(ValueError):
             read_records(data, {"b.pdf": "changed"})
+        data["version"] = 9
+        with self.assertRaises(ValueError):
+            read_records(data, {"b.pdf": "hash"})
+        data["version"] = 13
         data["records"][0]["type"] = "unknown"
         with self.assertRaises(ValueError):
             read_records(data, {"b.pdf": "hash"})
@@ -346,14 +375,202 @@ class LinjebokTypesTests(unittest.TestCase):
                            ("Beby", "Bb"), ("Delplats", "Part"), ("Motstridig", "Mot")):
             n.add_place(TrafficPlace(name, abbr))
         apply_types(n, records)
-        self.assertEqual(n.display_place("grimstorp"), "Grimstorp (dp)")
-        self.assertEqual(n.display_place("falkopingcentral"), "Falköpings central (dpd)")
+        self.assertEqual(n.display_place("grimstorp"), "Grimstorp (Gt) (dp)")
+        self.assertEqual(n.display_place("falkopingcentral"), "Falköpings central (F) (dpd)")
         self.assertEqual(n.linjebok_parents["falkopingcentral"], {"Falköpings"})
-        self.assertEqual(n.display_place("beby"), "Beby (dp)")
-        self.assertEqual(n.display_place("delplats"), "Delplats (dpd)")
-        self.assertIn("dp / hp, flera uppgifter", n.display_place("motstridig"))
+        self.assertEqual(n.display_place("beby"), "Beby (Bb) (dp)")
+        self.assertEqual(n.display_place("delplats"), "Delplats (Part) (dpd)")
+        self.assertEqual(n.display_place("motstridig"), "Motstridig (Mot) (hp)")
         n.linjebok_types["delplats"].add("hp")
         self.assertIn("dpd / hp, flera uppgifter", n.display_place("delplats"))
+
+    def test_infers_stations_with_chainage_equations_and_multiple_stars(self):
+        from unittest.mock import Mock
+
+        pages = [
+            "D5 UNDERLAG TILL LINJEBOK\n"
+            "62+823 Infsi (Håp 21)\n"
+            "63+374 Håkantorp (Håp) *\n"
+            "63+374\n=121+021 Håkantorp (Håp) *\n"
+            "67+720 Infsi (Nl 22)\n"
+            "67+257 Nelhammar (Nl) **\n"
+            "81+520 Infsi (Övm 42)\n"
+            "    Överum (Övm) **\n"
+            "5+000 Infsi (Ml 21)\n"
+            "5+100 Mellerud (Ml)\n"
+            "= 355+075 Mellerud (Ml)\n"
+            "6+000 Infsi (XX 21)\n"
+            "6+100 Första (XX)\n"
+            "= 7+100 Andra (XX)\n",
+        ]
+        reader = Mock()
+        reader.pages = [Mock(extract_text=Mock(return_value=page)) for page in pages]
+        with patch("linjebok_types.PdfReader", return_value=reader):
+            records = extract([Path("book.pdf")])
+        network = Network()
+        for name, abbreviation in (("Håkantorp", "Håp"), ("Nelhammar", "Nl"),
+                                   ("Överum", "Övm"), ("Mellerud", "Ml")):
+            network.add_place(TrafficPlace(name, abbreviation))
+        apply_types(network, records)
+        for name in ("hakantorp", "nelhammar", "overum", "mellerud"):
+            self.assertEqual(network.linjebok_types[name], {"dp"})
+        self.assertFalse(any(record["name"] in ("Första", "Andra") for record in records))
+        self.assertFalse(any(record["name"].startswith("=") for record in records))
+
+    def test_infers_stations_from_lettered_signals_without_guessing_boundaries(self):
+        from unittest.mock import Mock
+
+        pages = [
+            "D5 UNDERLAG TILL LINJEBOK\n"
+            "38+215 Enl hsi Infsi (Mst A2)\n"
+            "39+045 Mariestad (Mst) *\n"
+            "39+530 Msi (Mst D2)\n"
+            "41+490 Infsi (Mst C)\n"
+            "42+000 Utfsi (Mst B)\n"
+            "42+010 Närliggande (Na)\n"
+            "43+000 Infsi (Ab A 2/1)\n"
+            "43+100 Alfaby (Ab)\n"
+            "44+000 Msi (Cd A/B)\n"
+            "44+100 Betaby (Cd)\n"
+            "45+000 Utfsi (End A)\n"
+            "45+100 Slutstad (End)\n"
+            "46+000 Infsi (123)\n"
+            "46+100 Okänd (Ok)\n"
+            "47+000 Infsi (Amb A)\n"
+            "47+100 Första (Amb)\n47+200 Andra (Amb)\n"
+            "48+000 Infsi (Wrong text)\n"
+            "48+100 Felaktig (Wrong)\n"
+            "49+000 Msi (Del A)\n"
+            "49+100 Delplats (Del), dpd\n"
+        ]
+        reader = Mock()
+        reader.pages = [Mock(extract_text=Mock(return_value=page)) for page in pages]
+        with patch("linjebok_types.PdfReader", return_value=reader):
+            records = extract([Path("book.pdf")])
+        network = Network()
+        for name, abbreviation in (("Mariestad", "Mst"), ("Alfaby", "Ab"),
+                                   ("Betaby", "Cd"), ("Närliggande", "Na"),
+                                   ("Slutstad", "End"), ("Okänd", "Ok"),
+                                   ("Första", "Amb"), ("Andra", "Amb"),
+                                   ("Felaktig", "Wrong"), ("Delplats", "Del")):
+            network.add_place(TrafficPlace(name, abbreviation))
+        apply_types(network, records)
+        for key in ("mariestad", "alfaby", "betaby"):
+            self.assertEqual(network.linjebok_types.get(key), {"dp"})
+        for key in ("narliggande", "slutstad", "okand", "forsta", "andra", "felaktig"):
+            self.assertFalse(network.linjebok_types.get(key))
+        self.assertEqual(network.linjebok_types["delplats"], {"dpd"})
+        self.assertTrue(any(record["name"] == "Mariestad" and record["evidence"] == "infsi"
+                            for record in records))
+        self.assertTrue(any(record["name"] == "Mariestad" and record["evidence"] == "msi"
+                            for record in records))
+
+    def test_signal_intervals_span_only_consecutive_pages_of_same_route(self):
+        from unittest.mock import Mock
+
+        pages = [
+            "D5 UNDERLAG TILL LINJEBOK\nA → B\n"
+            "1+000 Infsi (123)\n"
+            "1+100 Första (Fö)\n"
+            "1+200 Hållplatsen (Hp), hp\n"
+            "1+300 Delplatsen (Del), dpd\n"
+            "1+400 Ublsi (456)\n"
+            "1+500 Utanför (Ut)\n"
+            "2+000 Infsi (123)\n",
+            "D6 UNDERLAG TILL LINJEBOK\nA → B\n"
+            "2+100 Andra (An)\n"
+            "2+200 Ublsi (456)\n"
+            "3+000 Infsi (123)\n"
+            "3+100 Avbruten (Av)\n",
+            "D7 UNDERLAG TILL LINJEBOK\nB → A\n"
+            "3+200 Ublsi (456)\n"
+            "4+000 Infsi (123)\n4+100 Saknar slut (Sa)\n",
+            "D9 UNDERLAG TILL LINJEBOK\nB → A\n"
+            "4+200 Ublsi (456)\n"
+            "5+000 Infsi (123)\n5+100 Ersatt (Er)\n"
+            "5+200 Infsi (456)\n5+300 Ny (Ny)\n5+400 Ublsi (789)\n",
+            "D10 UNDERLAG TILL LINJEBOK\nB → A\n"
+            "6+000 Infsi (123)\n6+100 Innan gräns (Ing)\n"
+            "6+200 Driftplatsgräns\n6+300 Efter gräns (Efg)\n6+400 Ublsi (456)\n",
+        ]
+        reader = Mock()
+        reader.pages = [Mock(extract_text=Mock(return_value=page)) for page in pages]
+        with patch("linjebok_types.PdfReader", return_value=reader):
+            records = extract([Path("book.pdf")])
+        network = Network()
+        for name, abbreviation in (("Första", "Fö"), ("Hållplatsen", "Hp"),
+                                   ("Delplatsen", "Del"), ("Utanför", "Ut"),
+                                   ("Andra", "An"), ("Avbruten", "Av"),
+                                   ("Saknar slut", "Sa"), ("Ersatt", "Er"), ("Ny", "Ny"),
+                                   ("Innan gräns", "Ing"), ("Efter gräns", "Efg")):
+            network.add_place(TrafficPlace(name, abbreviation))
+        apply_types(network, records)
+        for key in ("forsta", "andra", "ny"):
+            self.assertEqual(network.linjebok_types.get(key), {"dp"})
+        self.assertEqual(network.linjebok_types["hallplatsen"], {"hp"})
+        self.assertEqual(network.linjebok_types["delplatsen"], {"dpd"})
+        for key in ("utanfor", "avbruten", "saknarslut", "ersatt", "innangrans", "eftergrans"):
+            self.assertFalse(network.linjebok_types.get(key))
+        andra = next(record for record in records if record["name"] == "Andra")
+        self.assertEqual(andra["evidence"], "signal_interval")
+        self.assertEqual(andra["sources"], [{"file": "book.pdf", "page": 1},
+                                            {"file": "book.pdf", "page": 2}])
+
+    def test_scoped_station_parts_require_named_scope_and_closing_limit(self):
+        from unittest.mock import Mock
+
+        pages = [
+            "D5 UNDERLAG TILL LINJEBOK\nA → B\n"
+            "Storstad driftplats (St)\n"
+            "1+000 Infsi (St 21)\n"
+            "1+100 Storstad (St)\n"
+            "1+200 Förort (Fö)\n"
+            "1+300 Msi (Fö 31)\n"
+            "1+400 Hållplats (Hp), hp\n",
+            "D6 UNDERLAG TILL LINJEBOK\nA → B\n"
+            "2+000 Annan del (Ad)\n"
+            "2+100 Ublsi (St L1)\n"
+            "2+200 Driftplatsgräns\n"
+            "2+300 Utanför (Ut)\n"
+            "Oklar driftplats (Ok)\n"
+            "2+400 Obekräftad (Ob)\n",
+            "D7 UNDERLAG TILL LINJEBOK\nB → A\n"
+            "2+500 Driftplatsgräns\n"
+            "Gammal driftplats (Gam)\n"
+            "3+000 Msi (Gam 31)\n"
+            "3+100 Främmande (Fr)\n"
+            "3+200 Infsi (Ny 21)\n"
+            "3+300 Driftplatsgräns\n"
+            "Osäker driftplats (Os)\n"
+            "4+000 Infsi (123)\n"
+            "4+100 Oklar del (Od)\n"
+            "4+200 Driftplatsgräns\n",
+        ]
+        reader = Mock()
+        reader.pages = [Mock(extract_text=Mock(return_value=page)) for page in pages]
+        with patch("linjebok_types.PdfReader", return_value=reader):
+            records = extract([Path("book.pdf")])
+        network = Network()
+        for name, abbreviation in (("Storstad", "St"), ("Förort", "Fö"),
+                                   ("Hållplats", "Hp"), ("Annan del", "Ad"),
+                                   ("Utanför", "Ut"), ("Obekräftad", "Ob"),
+                                   ("Främmande", "Fr"), ("Oklar del", "Od")):
+            network.add_place(TrafficPlace(name, abbreviation))
+        apply_types(network, records)
+        self.assertEqual(network.linjebok_types["storstad"], {"dp"})
+        self.assertEqual(network.linjebok_types["forort"], {"dpd"})
+        self.assertEqual(network.linjebok_types["annandel"], {"dpd"})
+        self.assertEqual(network.linjebok_parents["forort"], {"Storstad"})
+        self.assertEqual(network.linjebok_types["hallplats"], {"hp"})
+        self.assertNotIn("utanfor", network.linjebok_types)
+        self.assertNotIn("obekraftad", network.linjebok_types)
+        self.assertNotIn("frammande", network.linjebok_types)
+        self.assertNotIn("oklardel", network.linjebok_types)
+        part = next(r for r in records if r["name"] == "Annan del" and r["evidence"] == "station_scope")
+        self.assertEqual(part["sources"], [{"file": "book.pdf", "page": 1},
+                                          {"file": "book.pdf", "page": 2}])
+        read_records({"version": 13, "pdf_sha256": {"book.pdf": "hash"}, "records": [part]},
+                     {"book.pdf": "hash"})
 
     def test_parent_header_requires_unambiguous_name(self):
         from unittest.mock import Mock
@@ -394,7 +611,7 @@ class LinjebokTypesTests(unittest.TestCase):
         n = Network()
         n.add_place(TrafficPlace("Partille", "P"))
         apply_types(n, records)
-        self.assertEqual(n.display_place("partille"), "Partille (dpd)")
+        self.assertEqual(n.display_place("partille"), "Partille (P) (dpd)")
         self.assertEqual(n.linjebok_parents["partille"], {"Göteborgs"})
         self.assertTrue(any(record["name"] == "Partille" and record["sources"] ==
                             [{"file": "book.pdf", "page": 2}] for record in records))

@@ -165,6 +165,7 @@ class Network:
         self.edges: dict[str, set[str]] = defaultdict(set)
         self.distances: dict[tuple[str, str], int] = {}
         self.names: dict[str, str] = {}
+        self.abbreviations: dict[str, set[str]] = defaultdict(set)
         self.aliases: dict[str, set[str]] = defaultdict(set)
         self.place_types: dict[str, set[str]] = defaultdict(set)
         self.linjebok_types: dict[str, set[str]] = defaultdict(set)
@@ -187,6 +188,7 @@ class Network:
         for alias in place_aliases:
             self.aliases[alias].add(key)
         if place.abbreviation:
+            self.abbreviations[key].add(place.abbreviation)
             self.aliases[normalize(place.abbreviation)].add(key)
         return key
 
@@ -234,7 +236,9 @@ class Network:
             label = types[0]
         else:
             label = " / ".join(types) + ", flera uppgifter i linjeböckerna"
-        return f"{self.names[place]} ({label})"
+        codes = sorted(self.abbreviations.get(place, set()))
+        abbreviation = f" ({' / '.join(codes)})" if codes else ""
+        return f"{self.names[place]}{abbreviation} ({label})"
 
     def _shortest_path(
         self, origin: str, destination: str, blocked_nodes: set[str],
@@ -339,6 +343,7 @@ def _network_from_cache(data: object) -> Network:
     edges = data.get("edges")
     aliases = data.get("aliases")
     place_types = data.get("place_types")
+    abbreviations = data.get("abbreviations", {})
     if not isinstance(names, dict) or not names or not all(
         isinstance(key, str) and isinstance(value, str) and key and value
         for key, value in names.items()
@@ -359,6 +364,12 @@ def _network_from_cache(data: object) -> Network:
 
     if not valid_links(aliases, True):
         raise ValueError("JSON-filen innehåller ogiltiga trafikplatsreferenser.")
+    if not isinstance(abbreviations, dict) or not all(
+        key in names and isinstance(values, list) and bool(values)
+        and all(isinstance(value, str) and bool(value.strip()) for value in values)
+        for key, values in abbreviations.items()
+    ):
+        raise ValueError("JSON-filen innehåller ogiltiga trafikplatsförkortningar.")
     if not isinstance(place_types, dict) or not all(
         key in names and isinstance(values, list)
         and all(isinstance(value, str) and value for value in values)
@@ -368,6 +379,7 @@ def _network_from_cache(data: object) -> Network:
 
     network = Network()
     network.names.update(names)
+    network.abbreviations.update({key: set(values) for key, values in abbreviations.items()})
     network.aliases.update({key: set(values) for key, values in aliases.items()})
     network.place_types.update({key: set(values) for key, values in place_types.items()})
     for origin, destinations in edges.items():
@@ -395,6 +407,7 @@ def _write_cache(path: Path, network: Network) -> None:
         "fetched_at": network.fetched_at,
         "skipped_sections": network.skipped_sections,
         "names": network.names,
+        "abbreviations": {key: sorted(values) for key, values in sorted(network.abbreviations.items()) if values},
         "place_types": {key: sorted(values) for key, values in sorted(network.place_types.items())},
         "edges": {
             key: {dest: network.distances[(key, dest)] for dest in sorted(values)}

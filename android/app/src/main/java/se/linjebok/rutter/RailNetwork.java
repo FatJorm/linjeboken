@@ -17,6 +17,7 @@ import java.util.concurrent.CancellationException;
 
 final class RailNetwork {
     final Map<String, String> names = new HashMap<>();
+    final Map<String, Set<String>> abbreviations = new HashMap<>();
     final Map<String, Set<String>> aliases = new HashMap<>();
     final Map<String, Map<String, Integer>> edges = new HashMap<>();
     final Map<String, Set<String>> types = new HashMap<>();
@@ -64,11 +65,14 @@ final class RailNetwork {
     }
 
     String label(String id) {
+        List<String> codes = new ArrayList<>(abbreviations.getOrDefault(id, Collections.emptySet()));
+        Collections.sort(codes);
+        String name = names.get(id) + (codes.isEmpty() ? "" : " (" + String.join(" / ", codes) + ")");
         Set<String> values = types.getOrDefault(id, Collections.emptySet());
-        if (values.isEmpty()) return names.get(id) + " (typ ej fastställd i linjeboken)";
+        if (values.isEmpty()) return name + " (typ ej fastställd i linjeboken)";
         List<String> sorted = new ArrayList<>(values);
         Collections.sort(sorted);
-        return names.get(id) + " (" + String.join(" / ", sorted)
+        return name + " (" + String.join(" / ", sorted)
                 + (sorted.size() > 1 ? ", flera uppgifter i linjeböckerna" : "") + ")";
     }
 

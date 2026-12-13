@@ -12,6 +12,7 @@ public class NetworkLoaderTest {
     private JSONObject valid() throws JSONException {
         return new JSONObject("{\"version\":1,\"fetched_at\":\"2026-01-01\","
                 + "\"skipped_sections\":2,\"names\":{\"a\":\"Alpha\",\"b\":\"Beta\"},"
+                + "\"abbreviations\":{\"a\":[\"Åp\"]},"
                 + "\"aliases\":{\"alpha\":[\"a\"]},\"types\":{\"a\":[\"dpd\"]},"
                 + "\"parents\":{\"a\":[\"Central\"]},\"edges\":{\"a\":{\"b\":1000}}}");
     }
@@ -19,7 +20,7 @@ public class NetworkLoaderTest {
     @Test public void parsesNetworkAndPlaceMetadata() throws Exception {
         RailNetwork network = NetworkLoader.parse(valid().toString());
         assertEquals("a", network.resolve("Alpha"));
-        assertEquals("Alpha (dpd)", network.label("a"));
+        assertEquals("Alpha (Åp) (dpd)", network.label("a"));
         assertEquals("Central", network.parent("a"));
         assertEquals("Beta (typ ej fastställd i linjeboken)", network.label("b"));
         assertEquals(2, network.skippedSections);
@@ -60,6 +61,12 @@ public class NetworkLoaderTest {
         rejects(data);
         data = valid();
         data.getJSONObject("parents").put("missing", new org.json.JSONArray().put("Central"));
+        rejects(data);
+        data = valid();
+        data.getJSONObject("abbreviations").put("missing", new org.json.JSONArray().put("X"));
+        rejects(data);
+        data = valid();
+        data.getJSONObject("abbreviations").put("a", new org.json.JSONArray().put(""));
         rejects(data);
     }
 

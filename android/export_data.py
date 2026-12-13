@@ -26,6 +26,7 @@ def main() -> None:
         "fetched_at": network.fetched_at,
         "skipped_sections": network.skipped_sections,
         "names": network.names,
+        "abbreviations": {key: sorted(values) for key, values in network.abbreviations.items() if values},
         "aliases": {key: sorted(values) for key, values in network.aliases.items()},
         "edges": {
             key: {destination: network.distances[key, destination] for destination in sorted(values)}
